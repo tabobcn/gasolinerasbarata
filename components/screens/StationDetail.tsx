@@ -337,7 +337,7 @@ export function StationDetail({ id, m, initial }: { id: string; m: string | null
             </div>
 
             <p className="source">
-              {timeAgo(data!.updatedAt)} · Fuente: Ministerio (Geoportal de Gasolineras) ·{" "}
+              {data!.backup ? "Últimos precios guardados (el servicio oficial no responde ahora)" : timeAgo(data!.updatedAt)} · Fuente: Ministerio (Geoportal de Gasolineras) ·{" "}
               <a href={contactHref(`Precio equivocado: ${st.name}`, `Gasolinera: ${st.name} (${st.id})\nDirección: ${st.address}\n\nEl precio que he visto es: `)}>¿Algún precio no coincide? Avísanos</a>
             </p>
           </>

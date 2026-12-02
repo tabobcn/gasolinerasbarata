@@ -5,6 +5,7 @@ import { brandKey, fixMunicipality, stationName } from "./brands";
 import { cleanAddress, titleCase } from "./format";
 import { bboxIntersects, type BBox } from "./geo";
 import PROVINCE_BBOX from "./province-bbox.json";
+import { SUPABASE_KEY, SUPABASE_URL } from "./config";
 
 /**
  * API pública del Ministerio (precios de carburantes). Gratuita, sin clave.
@@ -16,7 +17,8 @@ const TTL_MS = 20 * 60 * 1000; // el Ministerio actualiza cada ~30 min
 type RawStation = Record<string, string>;
 type RawResponse = { Fecha: string; ListaEESSPrecio: RawStation[]; ResultadoConsulta: string };
 
-export type Dataset = { updatedAt: string | null; stations: Station[] };
+/** backup = true: el Ministerio no responde y son los últimos precios guardados (ver loadBackup) */
+export type Dataset = { updatedAt: string | null; stations: Station[]; backup?: boolean };
 
 const num = (v: string | undefined) => {
   if (!v) return null;
@@ -101,9 +103,11 @@ async function getJSON(url: string, revalidate: number | false): Promise<RawResp
 // Caché en memoria por provincia (vive mientras la función está "caliente")
 const memo = new Map<string, { at: number; data: Dataset; pending?: Promise<Dataset> }>();
 
+const BACKUP_TTL_MS = 60 * 1000; // con la copia, se vuelve a probar el Ministerio cada minuto
+
 async function cached(key: string, load: () => Promise<Dataset>): Promise<Dataset> {
   const hit = memo.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.data;
+  if (hit && Date.now() - hit.at < (hit.data.backup ? BACKUP_TTL_MS : TTL_MS)) return hit.data;
   if (hit?.pending) return hit.pending;
   const pending = load()
     .then((data) => {
@@ -140,9 +144,49 @@ function notEmpty(d: Dataset): Dataset {
   return d;
 }
 
+/**
+ * Copia de seguridad (Supabase, tabla precios_copia, la rellena cada 30 min la función "precios-copia").
+ * Solo se usa si el Ministerio falla: así se ven los últimos precios buenos, con su hora, en vez de un error.
+ */
+async function loadBackup(path: string, init?: RequestInit): Promise<Dataset | null> {
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+      ...init,
+      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json", Accept: "application/json" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return null;
+    const rows = (await res.json()) as { fecha: string; data: RawStation[] }[];
+    const row = rows[0];
+    if (!row?.data?.length) return null;
+    const ds = toDataset({ Fecha: row.fecha, ListaEESSPrecio: row.data, ResultadoConsulta: "copia" });
+    return ds.stations.length ? { ...ds, backup: true } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Intenta el Ministerio; si falla, la copia; si tampoco hay copia, el error original */
+async function withBackup(live: () => Promise<Dataset>, backup: () => Promise<Dataset | null>): Promise<Dataset> {
+  try {
+    return await live();
+  } catch (e) {
+    const b = await backup();
+    if (b) {
+      console.warn("[ministerio] sin respuesta, se usa la copia de", b.updatedAt, "·", (e as Error).message);
+      return b;
+    }
+    throw e;
+  }
+}
+
 export function provinceStations(provId: string): Promise<Dataset> {
-  return cached(`p:${provId}`, async () =>
-    notEmpty(toDataset(await getJSON(`${BASE}/EstacionesTerrestres/FiltroProvincia/${provId}`, 0))),
+  return cached(`p:${provId}`, () =>
+    withBackup(
+      async () => notEmpty(toDataset(await getJSON(`${BASE}/EstacionesTerrestres/FiltroProvincia/${provId}`, 0))),
+      () => (/^\d{2}$/.test(provId) ? loadBackup(`precios_copia?prov=eq.${provId}&select=fecha,data`) : Promise.resolve(null)),
+    ),
   );
 }
 
@@ -158,8 +202,11 @@ export async function inBatches<T, R>(items: T[], size: number, fn: (item: T) =>
 
 export function municipalityStations(munIdRaw: string): Promise<Dataset> {
   const munId = canonMun(munIdRaw);
-  return cached(`m:${munId}`, async () =>
-    notEmpty(toDataset(await getJSON(`${BASE}/EstacionesTerrestres/FiltroMunicipio/${munId}`, 0))),
+  return cached(`m:${munId}`, () =>
+    withBackup(
+      async () => notEmpty(toDataset(await getJSON(`${BASE}/EstacionesTerrestres/FiltroMunicipio/${munId}`, 0))),
+      () => loadBackup("rpc/copia_municipio", { method: "POST", body: JSON.stringify({ mun: munId }) }),
+    ),
   );
 }
 
@@ -184,7 +231,7 @@ export async function stationsInArea(area: BBox): Promise<Dataset> {
   const ok = sets.filter((s): s is PromiseFulfilledResult<Dataset> => s.status === "fulfilled").map((s) => s.value);
   if (!ok.length && ids.length) throw new Error("No se han podido cargar los precios del Ministerio");
   const updatedAt = ok.map((d) => d.updatedAt).filter(Boolean).sort().pop() ?? null;
-  return { updatedAt, stations: ok.flatMap((d) => d.stations) };
+  return { updatedAt, stations: ok.flatMap((d) => d.stations), backup: ok.some((d) => d.backup) || undefined };
 }
 
 /** Fecha en formato dd-mm-aaaa, n días naturales atrás (hora de Madrid, sin fallos en los cambios de hora) */

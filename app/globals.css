@@ -2227,3 +2227,7 @@ body::before {
 }
 .veh-type:active { transform: scale(0.98); }
 .veh-type:hover { box-shadow: var(--shadow-1), inset 0 0 0 2px var(--green); }
+
+/* Aviso: el Ministerio no responde y se ven los últimos precios guardados */
+.backup-note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 16px; background: #fff7e6; color: #7a4b00; font-size: 13px; line-height: 1.4; }
+.backup-note svg { flex: none; margin-top: 1px; }

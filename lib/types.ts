@@ -29,10 +29,12 @@ export type StationsResponse = {
   center: { lat: number; lon: number };
   radius: number;
   stations: Station[];
+  backup?: boolean; // el Ministerio no responde: son los últimos precios guardados
 };
 
 export type StationDetailResponse = {
   updatedAt: string | null;
+  backup?: boolean;
   station: Station;
   yesterday: Prices | null;
 };

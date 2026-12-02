@@ -92,7 +92,7 @@ export async function GET(req: NextRequest) {
       line: drawn,
       waypoints,
     };
-    return NextResponse.json(body, { headers: { "Cache-Control": "public, s-maxage=900" } });
+    return NextResponse.json(body, { headers: { "Cache-Control": ds.backup ? "public, s-maxage=60" : "public, s-maxage=900" } });
   } catch (e) {
     console.error("[api]", (e as Error).message); // el detalle se queda en el registro del servidor
     return NextResponse.json({ error: "No hemos podido consultar los datos ahora mismo. Inténtalo de nuevo en un momento." }, { status: 502 });

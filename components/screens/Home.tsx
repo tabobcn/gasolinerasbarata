@@ -18,6 +18,7 @@ import { useIsNativeApp } from "@/lib/native";
 import { Welcome } from "../Welcome";
 import { BottomNav, BrandTile, EmptyState, FuelChips, ModeTabs, Sheet, Skeleton } from "../ui";
 import { Icon } from "../Icon";
+import { BackupNote } from "../BackupNote";
 import { favoritesStore, modeStore, recordVisit, settingsStore, useFavorites, useGarage, useRefuels, useSettings, useShows } from "@/lib/store";
 import { brandVisible } from "@/lib/brands";
 import { stationsUrl, useJSON } from "@/lib/useJSON";
@@ -178,6 +179,8 @@ export function Home() {
             )}
           </EmptyState>
         )}
+
+        {data?.backup && <BackupNote updatedAt={data.updatedAt} />}
 
         {best && bestPrice != null && (
           <section className="card hero" aria-labelledby="best-title">

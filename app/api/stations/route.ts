@@ -20,10 +20,11 @@ export async function GET(req: NextRequest) {
       .filter((s) => s.dist <= radius)
       .sort((a, b) => a.dist - b.dist)
       .slice(0, 500);
-    const body: StationsResponse = { updatedAt: ds.updatedAt, center: { lat, lon }, radius, stations };
+    const body: StationsResponse = { updatedAt: ds.updatedAt, center: { lat, lon }, radius, stations, ...(ds.backup ? { backup: true } : {}) };
     return NextResponse.json(body, {
       // Una respuesta sin gasolineras no se guarda en la caché: si es un fallo pasajero, se arregla sola al momento
-      headers: { "Cache-Control": stations.length ? "public, s-maxage=600, stale-while-revalidate=1800" : "no-store" },
+      // Con la copia de seguridad, caché corta: en cuanto vuelva el Ministerio se ven los precios nuevos
+      headers: { "Cache-Control": !stations.length ? "no-store" : ds.backup ? "public, s-maxage=60" : "public, s-maxage=600, stale-while-revalidate=1800" },
     });
   } catch (e) {
     console.error("[api]", (e as Error).message); // el detalle se queda en el registro del servidor
