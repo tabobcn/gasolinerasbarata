@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useJSON } from "@/lib/useJSON";
 import type { HistoryResponse, StationDetailResponse } from "@/lib/types";
 import { FUELS, fuelByKey } from "@/lib/fuels";
@@ -90,6 +90,20 @@ export function StationDetail({ id, m, initial }: { id: string; m: string | null
       align: d.x < 12 ? "left" : d.x > 88 ? "right" : "mid",
     }));
     const line = dots.map((d) => `${d.x.toFixed(2)},${d.y.toFixed(2)}`).join(" ");
+    // Tramos de un día al siguiente: verde si baja, rojo si sube, gris si sigue igual
+    const segs = dots.slice(1).map((d, k) => {
+      const prev = dots[k];
+      const ch = d.price - prev.price;
+      return { x1: prev.x, y1: prev.y, x2: d.x, y2: d.y, kind: ch <= -0.0005 ? "down" : ch >= 0.0005 ? "up" : "same" };
+    });
+    // Cambio de cada día respecto al día anterior con precio (para el detalle al tocar y la lista de cambios)
+    const longDay = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" }).replace(/\./g, "");
+    const detail = dots.map((d, k) => ({ i: d.i, date: longDay(d.date), price: d.price, change: k ? d.price - dots[k - 1].price : null, prev: k ? dots[k - 1].price : null }));
+    const changes = detail.filter((d) => d.change != null && Math.abs(d.change) >= 0.0005).reverse();
+    const downs = changes.filter((d) => d.change! < 0).length;
+    const ups = changes.length - downs;
+    // Fechas en el eje: una por semana más o menos (y "Hoy" al final)
+    const ticks = [0, 0.25, 0.5, 0.75].map((f) => Math.round(f * (n - 1))).map((i) => ({ x: n > 1 ? (i / (n - 1)) * 100 : 0, text: day(all[i].date) }));
     const area = `${dots[0].x.toFixed(2)},100 ${line} ${lastDot.x.toFixed(2)},100`;
     const axis = { from: day(all[0].date), to: "Hoy", min: fmtPrice(min), max: fmtPrice(max) };
     const diff = prices[prices.length - 1] - prices[0];
@@ -108,8 +122,21 @@ export function StationDetail({ id, m, initial }: { id: string; m: string | null
     const cheapDay = top && Math.abs(diff) < 0.03 && topVals.length >= 3 && avgAll - top[1] >= 0.015 && topVals.every((v) => v <= avgAll - 0.01) ? WEEKDAYS[top[0]] : null;
     // si el mínimo cae pegado al último día, la etiqueta de hoy va arriba para que no se pisen
     const minNearEnd = labelled.get(minDot.i) === "min" && lastDot.x - minDot.x < 28;
-    return { points, line, area, axis, diff, minNearEnd, cheapDay, stable: max - min < 0.005 };
+    return { points, line, area, axis, diff, minNearEnd, cheapDay, stable: max - min < 0.005, segs, detail, changes: changes.slice(0, 5), ups, downs, ticks };
   }, [hist.data]);
+
+  // Día elegido en la gráfica (por defecto, hoy)
+  const [pick, setPick] = useState<number | null>(null);
+  useEffect(() => setPick(null), [hist.data]);
+  const picked = chart ? (chart.detail.find((d) => d.i === pick) ?? chart.detail[chart.detail.length - 1]) : null;
+  const pickAt = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!chart) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * 100;
+    let best = chart.points[0];
+    for (const p of chart.points) if (Math.abs(p.x - x) < Math.abs(best.x - x)) best = p;
+    setPick(best.i);
+  };
 
   const toggleFav = () => {
     if (!st) return;
@@ -280,21 +307,42 @@ export function StationDetail({ id, m, initial }: { id: string; m: string | null
               {hist.loading && !hist.data && <Skeleton h={72} r={8} />}
               {chart && (
                 <div className={`pchart${chart.points.length > 20 ? " dense" : ""}`} role="img" aria-label={`Evolución del precio en ${HIST_DAYS} días: de ${chart.points[0].text} a ${chart.points[chart.points.length - 1].text}`}>
-                  <div className="pchart-plot">
+                  <div className="pchart-plot" onPointerDown={pickAt} onPointerMove={(e) => e.buttons && pickAt(e)}>
                     <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                      <line x1="0" y1="0" x2="100" y2="0" className="pchart-grid" vectorEffect="non-scaling-stroke" />
+                      <line x1="0" y1="50" x2="100" y2="50" className="pchart-grid" vectorEffect="non-scaling-stroke" />
+                      <line x1="0" y1="100" x2="100" y2="100" className="pchart-grid" vectorEffect="non-scaling-stroke" />
                       <polygon points={chart.area} className="pchart-area" />
-                      <polyline points={chart.line} className="pchart-line" vectorEffect="non-scaling-stroke" />
+                      {chart.segs.map((g, k) => (
+                        <line key={k} x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} className={`pchart-seg ${g.kind}`} vectorEffect="non-scaling-stroke" />
+                      ))}
+                      {picked && <line x1={chart.points.find((p) => p.i === picked.i)!.x} y1="-8" x2={chart.points.find((p) => p.i === picked.i)!.x} y2="108" className="pchart-cursor" vectorEffect="non-scaling-stroke" />}
                     </svg>
                     {chart.points.map((d) => (
-                      <span key={d.i} title={d.title} className={`pchart-dot${d.tag ? ` ${d.tag}` : ""}`} style={{ left: `${d.x}%`, top: `${d.y}%` }}>
+                      <span key={d.i} title={d.title} className={`pchart-dot${d.tag ? ` ${d.tag}` : ""}${picked?.i === d.i ? " picked" : ""}`} style={{ left: `${d.x}%`, top: `${d.y}%` }}>
                         {d.tag && <span className={`pchart-label ${d.align}${d.tag === "min" || (d.tag === "last" && d.y > 60 && !chart.minNearEnd) ? " below" : ""}`}>{d.text}</span>}
                       </span>
                     ))}
                   </div>
-                  <div className="row-between muted b12">
-                    <span>{chart.axis.from}</span>
-                    <span>{chart.axis.to}</span>
+                  <div className="pchart-ticks muted b12" aria-hidden="true">
+                    {chart.ticks.map((t, k) => (
+                      <span key={k} style={{ left: `${t.x}%` }} className={k === 0 ? "first" : ""}>
+                        {t.text}
+                      </span>
+                    ))}
+                    <span style={{ left: "100%" }} className="last">
+                      Hoy
+                    </span>
                   </div>
+                </div>
+              )}
+              {chart && picked && (
+                <div className="pchart-pick" aria-live="polite">
+                  <span className="b13 cap">{picked.i === chart.detail[chart.detail.length - 1].i ? "Hoy" : picked.date}</span>
+                  <strong className="b15">{fmtPrice(picked.price)} €/l</strong>
+                  <span className={`chg ${picked.change == null ? "" : picked.change < -0.0005 ? "down" : picked.change > 0.0005 ? "up" : "same"}`}>
+                    {picked.change == null ? "primer día" : Math.abs(picked.change) < 0.0005 ? "= igual que el día antes" : `${picked.change < 0 ? "▼" : "▲"} ${signedCents(picked.change)} vs. día antes`}
+                  </span>
                 </div>
               )}
               {chart && (
@@ -306,7 +354,24 @@ export function StationDetail({ id, m, initial }: { id: string; m: string | null
                       : Math.abs(chart.diff) >= 0.03
                         ? `Ha ${chart.diff < 0 ? "bajado" : "subido"} ${Math.round(Math.abs(chart.diff) * 100)} céntimos en el último mes`
                         : "Precio con pocos cambios"}
+                  {!chart.stable && ` · ${chart.downs} ${chart.downs === 1 ? "bajada" : "bajadas"} y ${chart.ups} ${chart.ups === 1 ? "subida" : "subidas"}`}
                 </span>
+              )}
+              {chart && chart.changes.length > 0 && (
+                <div className="pchart-changes">
+                  <span className="eyebrow">ÚLTIMOS CAMBIOS</span>
+                  {chart.changes.map((c) => (
+                    <button type="button" key={c.i} className="pchart-change" onClick={() => setPick(c.i)}>
+                      <span className="cap muted">{c.date}</span>
+                      <span className="grow">
+                        {fmtPrice(c.prev!)} → <strong>{fmtPrice(c.price)} €</strong>
+                      </span>
+                      <span className={`chg ${c.change! < 0 ? "down" : "up"}`}>
+                        {c.change! < 0 ? "▼" : "▲"} {signedCents(c.change!)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               )}
               {!hist.loading && !chart && <span className="muted sm">Sin histórico suficiente todavía.</span>}
             </div>
