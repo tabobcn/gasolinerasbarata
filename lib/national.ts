@@ -1,5 +1,6 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
+import { ministryFetch } from "./ministryFetch";
 import { daysAgo, inBatches, municipalityHistory, normalizeList } from "./ministry";
 import { PROVINCES, provinceData, provinceSlug } from "./seo";
 import type { FuelKey } from "./fuels";
@@ -11,7 +12,6 @@ import type { Station } from "./types";
  * páginas no tienen que bajarse los ~12 MB de toda España en cada visita.
  */
 
-const BASE = "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes";
 export const NAT_FUELS: FuelKey[] = ["g95", "goa", "g98", "glp"];
 
 export type Avg = Partial<Record<FuelKey, number>>;
@@ -77,10 +77,8 @@ export const nationalToday = unstable_cache(
 export const nationalDay = unstable_cache(
   async (ddmmyyyy: string): Promise<DaySummary> => {
     const sets = await inBatches(PROVINCES, 8, (p) =>
-      fetch(`${BASE}/EstacionesTerrestresHist/FiltroProvincia/${ddmmyyyy}/${p.id}`, {
-        headers: { Accept: "application/json" },
+      ministryFetch(`/EstacionesTerrestresHist/FiltroProvincia/${ddmmyyyy}/${p.id}`, {
         cache: "no-store", // ya se guarda el resumen; las respuestas enteras no hace falta guardarlas
-        signal: AbortSignal.timeout(25000),
       })
         .then((r) => (r.ok ? r.json() : null))
         .then((raw) => {

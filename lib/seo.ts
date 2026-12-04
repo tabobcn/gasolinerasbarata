@@ -1,5 +1,6 @@
 import "server-only";
 import { normalizeList } from "./ministry";
+import { ministryFetch } from "./ministryFetch";
 import type { FuelKey } from "./fuels";
 import type { Station } from "./types";
 
@@ -73,7 +74,6 @@ export const provinceSlug = (p: { name: string }) => slugify(p.name);
 export const provinceBySlug = (slug: string) => PROVINCES.find((p) => provinceSlug(p) === slug) ?? null;
 export const provinceById = (id: string) => PROVINCES.find((p) => p.id === id) ?? null;
 
-const BASE = "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes";
 
 export type ProvinceData = { updatedAt: string | null; stations: Station[] };
 
@@ -82,11 +82,7 @@ export type ProvinceData = { updatedAt: string | null; stations: Station[] };
  * así las páginas se pueden servir ya hechas (ISR) sin llamar al Ministerio en cada visita.
  */
 export async function provinceData(provId: string): Promise<ProvinceData> {
-  const res = await fetch(`${BASE}/EstacionesTerrestres/FiltroProvincia/${provId}`, {
-    headers: { Accept: "application/json" },
-    next: { revalidate: 900 },
-    signal: AbortSignal.timeout(25000),
-  });
+  const res = await ministryFetch(`/EstacionesTerrestres/FiltroProvincia/${provId}`, { next: { revalidate: 900 } });
   if (!res.ok) throw new Error(`Ministerio respondió ${res.status}`);
   return normalizeList(await res.json());
 }

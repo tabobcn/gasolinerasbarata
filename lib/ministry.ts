@@ -5,13 +5,13 @@ import { brandKey, fixMunicipality, stationName } from "./brands";
 import { cleanAddress, titleCase } from "./format";
 import { bboxIntersects, type BBox } from "./geo";
 import PROVINCE_BBOX from "./province-bbox.json";
+import { ministryFetch } from "./ministryFetch";
 import { SUPABASE_KEY, SUPABASE_URL } from "./config";
 
 /**
  * API pública del Ministerio (precios de carburantes). Gratuita, sin clave.
- * https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/help
+ * Las direcciones del servicio están en ministryFetch.ts.
  */
-const BASE = "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes";
 const TTL_MS = 20 * 60 * 1000; // el Ministerio actualiza cada ~30 min
 
 type RawStation = Record<string, string>;
@@ -88,14 +88,10 @@ export function normalize(r: RawStation): Station | null {
   };
 }
 
-async function getJSON(url: string, revalidate: number | false): Promise<RawResponse> {
+async function getJSON(path: string, revalidate: number | false): Promise<RawResponse> {
   // Precios de hoy: siempre frescos (ya hay caché en memoria de 20 min y en la CDN).
   // Históricos: caché larga de Next, porque los días pasados no cambian.
-  const res = await fetch(url, {
-    headers: { Accept: "application/json" },
-    ...(revalidate === 0 ? { cache: "no-store" as const } : { next: { revalidate } }),
-    signal: AbortSignal.timeout(25000),
-  });
+  const res = await ministryFetch(path, revalidate === 0 ? { cache: "no-store" } : { next: { revalidate } });
   if (!res.ok) throw new Error(`Ministerio respondió ${res.status}`);
   return (await res.json()) as RawResponse;
 }
@@ -184,7 +180,7 @@ async function withBackup(live: () => Promise<Dataset>, backup: () => Promise<Da
 export function provinceStations(provId: string): Promise<Dataset> {
   return cached(`p:${provId}`, () =>
     withBackup(
-      async () => notEmpty(toDataset(await getJSON(`${BASE}/EstacionesTerrestres/FiltroProvincia/${provId}`, 0))),
+      async () => notEmpty(toDataset(await getJSON(`/EstacionesTerrestres/FiltroProvincia/${provId}`, 0))),
       () => (/^\d{2}$/.test(provId) ? loadBackup(`precios_copia?prov=eq.${provId}&select=fecha,data`) : Promise.resolve(null)),
     ),
   );
@@ -204,7 +200,7 @@ export function municipalityStations(munIdRaw: string): Promise<Dataset> {
   const munId = canonMun(munIdRaw);
   return cached(`m:${munId}`, () =>
     withBackup(
-      async () => notEmpty(toDataset(await getJSON(`${BASE}/EstacionesTerrestres/FiltroMunicipio/${munId}`, 0))),
+      async () => notEmpty(toDataset(await getJSON(`/EstacionesTerrestres/FiltroMunicipio/${munId}`, 0))),
       () => loadBackup("rpc/copia_municipio", { method: "POST", body: JSON.stringify({ mun: munId }) }),
     ),
   );
@@ -213,7 +209,7 @@ export function municipalityStations(munIdRaw: string): Promise<Dataset> {
 /** Precios de un municipio en un día pasado (dd-mm-aaaa). Los días pasados no cambian: caché larga. */
 export async function municipalityHistory(munIdRaw: string, ddmmyyyy: string): Promise<Station[]> {
   const munId = canonMun(munIdRaw);
-  const raw = await getJSON(`${BASE}/EstacionesTerrestresHist/FiltroMunicipio/${ddmmyyyy}/${munId}`, 60 * 60 * 24 * 30);
+  const raw = await getJSON(`/EstacionesTerrestresHist/FiltroMunicipio/${ddmmyyyy}/${munId}`, 60 * 60 * 24 * 30);
   return raw.ListaEESSPrecio.map(normalize).filter((s): s is Station => s !== null);
 }
 

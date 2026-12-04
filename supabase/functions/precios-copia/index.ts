@@ -4,7 +4,11 @@
 // Solo se guardan los campos que usa la web, y nunca una lista vacía o incompleta.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-const URL_ES = "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/";
+// El Ministerio sirve los precios en dos direcciones (la de siempre dejó de responder el 02-12-2026): se prueban las dos
+const URLS_ES = [
+  "https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
+  "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/",
+];
 const KEEP = [
   "IDEESS", "IDMunicipio", "IDProvincia", "Rótulo", "Dirección", "Localidad", "Municipio", "Provincia",
   "C.P.", "Horario", "Latitud", "Longitud (WGS84)",
@@ -29,16 +33,25 @@ Deno.serve(async (req) => {
   const { data: secret } = await supa.from("ev_private").select("v").eq("k", "sync_token").maybeSingle();
   if (!secret?.v || token !== secret.v) return new Response("No autorizado", { status: 401 });
 
-  let body: { Fecha?: string; ListaEESSPrecio?: Raw[] };
-  try {
-    const res = await fetch(URL_ES, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(90_000) });
-    if (!res.ok) return Response.json({ ok: false, error: `Ministerio ${res.status}` }, { status: 502 });
-    body = await res.json();
-  } catch (e) {
-    return Response.json({ ok: false, error: String(e) }, { status: 502 });
+  let body: { Fecha?: string; ListaEESSPrecio?: Raw[] } | null = null;
+  const errors: string[] = [];
+  for (const url of URLS_ES) {
+    try {
+      const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(60_000) });
+      if (res.ok) {
+        body = await res.json();
+        break;
+      }
+      await res.body?.cancel().catch(() => {});
+      errors.push(`${new URL(url).host} ${res.status}`);
+    } catch (e) {
+      errors.push(`${new URL(url).host} ${String(e)}`);
+    }
   }
+  if (!body) return Response.json({ ok: false, error: errors.join(" · ") }, { status: 502 });
   const list = Array.isArray(body.ListaEESSPrecio) ? body.ListaEESSPrecio : [];
-  if (list.length < MIN_TOTAL || !body.Fecha) {
+  const fecha = body.Fecha;
+  if (list.length < MIN_TOTAL || !fecha) {
     return Response.json({ ok: false, error: `respuesta incompleta (${list.length})` }, { status: 502 });
   }
 
@@ -50,11 +63,11 @@ Deno.serve(async (req) => {
     byProv.get(p)!.push(trim(r));
   }
   const now = new Date().toISOString();
-  const rows = [...byProv].map(([prov, data]) => ({ prov, fecha: body.Fecha!, data, updated_at: now }));
+  const rows = [...byProv].map(([prov, data]) => ({ prov, fecha, data, updated_at: now }));
   // por tandas, para no mandar un único envío enorme
   for (let i = 0; i < rows.length; i += 10) {
     const { error } = await supa.from("precios_copia").upsert(rows.slice(i, i + 10));
     if (error) return Response.json({ ok: false, error: error.message }, { status: 500 });
   }
-  return Response.json({ ok: true, fecha: body.Fecha, provincias: rows.length, gasolineras: list.length });
+  return Response.json({ ok: true, fecha, provincias: rows.length, gasolineras: list.length });
 });
