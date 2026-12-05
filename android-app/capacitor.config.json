@@ -15,7 +15,7 @@
   "android": {
     "backgroundColor": "#F4F6F8",
     "allowMixedContent": false,
-    "appendUserAgent": "RepostaYCargaApp/1.2.1"
+    "appendUserAgent": "RepostaYCargaApp/1.2.2"
   },
   "plugins": {
     "SystemBars": {
