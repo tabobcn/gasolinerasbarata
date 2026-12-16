@@ -186,6 +186,11 @@ export function provinceStations(provId: string): Promise<Dataset> {
   );
 }
 
+/** Copia de seguridad de una provincia (o null si no hay): para las páginas por ciudad cuando el Ministerio no responde */
+export function provinceBackup(provId: string): Promise<Dataset | null> {
+  return /^\d{2}$/.test(provId) ? loadBackup(`precios_copia?prov=eq.${provId}&select=fecha,data`) : Promise.resolve(null);
+}
+
 /** "0861" y "861" son el mismo municipio: una sola entrada de caché y una sola dirección del Ministerio */
 const canonMun = (munId: string) => String(Number(munId) || 0);
 

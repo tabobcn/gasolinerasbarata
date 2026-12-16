@@ -1,5 +1,5 @@
 import "server-only";
-import { normalizeList } from "./ministry";
+import { normalizeList, provinceBackup } from "./ministry";
 import { ministryFetch } from "./ministryFetch";
 import type { FuelKey } from "./fuels";
 import type { Station } from "./types";
@@ -82,9 +82,18 @@ export type ProvinceData = { updatedAt: string | null; stations: Station[] };
  * así las páginas se pueden servir ya hechas (ISR) sin llamar al Ministerio en cada visita.
  */
 export async function provinceData(provId: string): Promise<ProvinceData> {
-  const res = await ministryFetch(`/EstacionesTerrestres/FiltroProvincia/${provId}`, { next: { revalidate: 900 } });
-  if (!res.ok) throw new Error(`Ministerio respondió ${res.status}`);
-  return normalizeList(await res.json());
+  try {
+    const res = await ministryFetch(`/EstacionesTerrestres/FiltroProvincia/${provId}`, { next: { revalidate: 900 } });
+    if (!res.ok) throw new Error(`Ministerio respondió ${res.status}`);
+    const d = normalizeList(await res.json());
+    if (!d.stations.length) throw new Error("El Ministerio ha devuelto una lista vacía");
+    return d;
+  } catch (e) {
+    // Si el Ministerio no responde, los últimos precios guardados (copia de Supabase) en vez de una página vacía
+    const b = await provinceBackup(provId);
+    if (b) return b;
+    throw e;
+  }
 }
 
 export type Municipality = { id: string; name: string; slug: string; count: number; lat: number; lon: number };
