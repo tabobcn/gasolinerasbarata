@@ -329,7 +329,11 @@ export function Charge() {
 
         {data && (
           <p className="source">
-            Fuente: Red Eléctrica de España (REVE, Registro de Vehículo Eléctrico). {datesText(data.updated, data.prices)} Precios con IVA (si el operador no lo indica, se suma el 21 %) calculados a partir de la tarifa
+            Fuente oficial:{" "}
+            <a href="https://www.mapareve.es" target="_blank" rel="noopener">
+              Red Eléctrica de España (REVE)
+            </a>
+            . {datesText(data.updated, data.prices)} Precios con IVA (si el operador no lo indica, se suma el 21 %) calculados a partir de la tarifa
             que publica cada operador; el tiempo de carga es aproximado. Distancias en línea recta. <Link href="/cargadores">Cargadores por provincia</Link> · <Link href="/privacidad">Fuentes y privacidad</Link>
           </p>
         )}

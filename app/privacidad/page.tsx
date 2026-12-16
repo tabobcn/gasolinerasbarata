@@ -17,6 +17,10 @@ export default function Page() {
         <p className="b15 lead">
           {APP_NAME} es un proyecto personal, gratuito y sin publicidad. No hace falta registrarse y no usamos cookies.
         </p>
+        <p className="note amber b14">
+          <strong>App independiente.</strong> {APP_NAME} no representa a ningún organismo público ni está asociada con él. Solo muestra datos públicos
+          que publica la Administración; las fuentes oficiales están enlazadas abajo.
+        </p>
 
         <section className="stack-8" aria-labelledby="fuentes">
           <h2 className="h2" id="fuentes">
@@ -25,13 +29,16 @@ export default function Page() {
           <ul className="legal-list">
             <li>
               <strong>Gasolineras y precios:</strong> Ministerio para la Transición Ecológica y el Reto Demográfico (Geoportal de Gasolineras). Son los
-              precios que comunica cada gasolinera; los consultamos cada media hora.
+              precios que comunica cada gasolinera; los consultamos cada media hora. Fuente oficial:{" "}
+              <a href="https://geoportalgasolineras.es" target="_blank" rel="noopener">geoportalgasolineras.es</a> ·{" "}
+              <a href="https://www.miteco.gob.es/es/energia/servicios/consultas-de-carburantes.html" target="_blank" rel="noopener">miteco.gob.es</a>.
             </li>
             <li>
               <strong>Puntos de recarga:</strong> Red Eléctrica de España (REVE, Registro de Vehículo Eléctrico). Mostramos los datos que cada
               operador declara, con la fecha de la última actualización, y solo para uso no comercial. Para que el precio se parezca al que vas a pagar: si
               un cargador cobra distinto según la hora, enseñamos el más alto (el de día), y si el operador no indica los impuestos, sumamos el IVA (21 %; en
-              Canarias, el IGIC). En la ficha de cada punto tienes la tarifa completa tal como la declara el operador.
+              Canarias, el IGIC). En la ficha de cada punto tienes la tarifa completa tal como la declara el operador. Fuente oficial:{" "}
+              <a href="https://www.mapareve.es" target="_blank" rel="noopener">mapareve.es</a>.
             </li>
             <li>
               <strong>Mapa, buscador de lugares y rutas:</strong> © colaboradores de OpenStreetMap, servido por OpenFreeMap (mapa), Photon de Komoot (buscador)

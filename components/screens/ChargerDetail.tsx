@@ -306,7 +306,11 @@ export function ChargerDetail({ id, group }: { id: string; group?: string | null
         <p className="source">
           <a href={contactHref(`Precio equivocado: ${chargerName(ch)}`, `Cargador: ${chargerName(ch)} (${ch.id})\nDirección: ${ch.address ?? ""}\n\nEl precio que he visto en la app del operador es: `)}>¿El precio no coincide con el del operador? Avísanos</a>
           {" · "}
-          Fuente: Red Eléctrica de España (REVE, Registro de Vehículo Eléctrico). Datos del operador actualizados el {fmtDateTime(ch.updated)}.{" "}
+          Fuente oficial:{" "}
+          <a href="https://www.mapareve.es" target="_blank" rel="noopener">
+            Red Eléctrica de España (REVE)
+          </a>
+          . Datos del operador actualizados el {fmtDateTime(ch.updated)}.{" "}
           {datesText(data?.updated, data?.prices)}
           {lastCheck ? ` Disponibilidad consultada el ${fmtDateTime(lastCheck)}.` : ""} Los precios con IVA se calculan a partir de la tarifa sin IVA y el IVA que
           publica el operador (si no lo indica, se muestra el precio tal cual); el tiempo y el coste de carga son aproximados.
