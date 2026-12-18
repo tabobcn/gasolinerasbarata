@@ -1,5 +1,5 @@
 import "server-only";
-import { normalizeList, provinceBackup } from "./ministry";
+import { fillGaps, normalizeList, provinceBackup } from "./ministry";
 import { ministryFetch } from "./ministryFetch";
 import type { FuelKey } from "./fuels";
 import type { Station } from "./types";
@@ -87,7 +87,7 @@ export async function provinceData(provId: string): Promise<ProvinceData> {
     if (!res.ok) throw new Error(`Ministerio respondió ${res.status}`);
     const d = normalizeList(await res.json());
     if (!d.stations.length) throw new Error("El Ministerio ha devuelto una lista vacía");
-    return d;
+    return await fillGaps(d, () => provinceBackup(provId));
   } catch (e) {
     // Si el Ministerio no responde, los últimos precios guardados (copia de Supabase) en vez de una página vacía
     const b = await provinceBackup(provId);

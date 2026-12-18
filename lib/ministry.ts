@@ -177,11 +177,29 @@ async function withBackup(live: () => Promise<Dataset>, backup: () => Promise<Da
   }
 }
 
+/**
+ * A veces el Ministerio contesta con la lista incompleta (el 18-12-2026 faltaban la mitad de las gasolineras de
+ * España). Se completa con la copia de seguridad: las que faltan salen con los precios de la copia (de hace menos
+ * de media hora normalmente). Si la copia es de hace más de 6 horas, no se usa.
+ */
+async function fillGaps(live: Dataset, backup: () => Promise<Dataset | null>): Promise<Dataset> {
+  const b = await backup();
+  if (!b || b.stations.length <= live.stations.length) return live;
+  const lt = live.updatedAt ? Date.parse(live.updatedAt) : Date.now();
+  const bt = b.updatedAt ? Date.parse(b.updatedAt) : 0;
+  if (lt - bt > 6 * 3600 * 1000) return live;
+  const have = new Set(live.stations.map((s) => s.id));
+  const missing = b.stations.filter((s) => !have.has(s.id));
+  if (!missing.length) return live;
+  console.warn("[ministerio] lista incompleta:", live.stations.length, "gasolineras; se añaden", missing.length, "de la copia");
+  return { ...live, stations: [...live.stations, ...missing] };
+}
+
 export function provinceStations(provId: string): Promise<Dataset> {
   return cached(`p:${provId}`, () =>
     withBackup(
-      async () => notEmpty(toDataset(await getJSON(`/EstacionesTerrestres/FiltroProvincia/${provId}`, 0))),
-      () => (/^\d{2}$/.test(provId) ? loadBackup(`precios_copia?prov=eq.${provId}&select=fecha,data`) : Promise.resolve(null)),
+      async () => fillGaps(notEmpty(toDataset(await getJSON(`/EstacionesTerrestres/FiltroProvincia/${provId}`, 0))), () => provinceBackup(provId)),
+      () => provinceBackup(provId),
     ),
   );
 }
@@ -205,7 +223,10 @@ export function municipalityStations(munIdRaw: string): Promise<Dataset> {
   const munId = canonMun(munIdRaw);
   return cached(`m:${munId}`, () =>
     withBackup(
-      async () => notEmpty(toDataset(await getJSON(`/EstacionesTerrestres/FiltroMunicipio/${munId}`, 0))),
+      async () =>
+        fillGaps(notEmpty(toDataset(await getJSON(`/EstacionesTerrestres/FiltroMunicipio/${munId}`, 0))), () =>
+          loadBackup("rpc/copia_municipio", { method: "POST", body: JSON.stringify({ mun: munId }) }),
+        ),
       () => loadBackup("rpc/copia_municipio", { method: "POST", body: JSON.stringify({ mun: munId }) }),
     ),
   );
@@ -225,6 +246,9 @@ export function provincesFor(area: BBox): string[] {
     .filter(([, b]) => bboxIntersects(b, area))
     .map(([id]) => id);
 }
+
+/** Para las páginas por ciudad (lib/seo.ts) */
+export { fillGaps };
 
 export async function stationsInArea(area: BBox): Promise<Dataset> {
   const ids = provincesFor(area);
