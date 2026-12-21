@@ -76,8 +76,30 @@ async function pool<T, R>(items: T[], size: number, fn: (x: T) => Promise<R>): P
   return out;
 }
 
+type GeoStation = {
+  id?: number; rotulo?: string; direccion?: string; localidad?: string; municipio?: string; provincia?: string;
+  codPostal?: string; horario?: string; coordenadaX_dec?: number; coordenadaY_dec?: number;
+};
+const norm = (t: string) => (t ?? "").normalize("NFD").replace(/\p{Mn}/gu, "").trim().toLowerCase();
+
+/** Todas las gasolineras de una provincia según el Geoportal (fichas, sin precio). null si falla. */
+async function geoStations(prov: string): Promise<GeoStation[] | null> {
+  const r = await geoFetch(prov, null);
+  return r ? r.map((e) => e.estacion ?? {}) : null;
+}
+
 /** Precios de un combustible en una provincia según el Geoportal: id de gasolinera → precio. null si falla. */
 async function geoPrices(prov: string, product: number): Promise<Map<string, number> | null> {
+  const r = await geoFetch(prov, product);
+  if (!r) return null;
+  const m = new Map<string, number>();
+  for (const e of r) {
+    if (e.estacion?.id != null && typeof e.precio === "number" && e.precio > 0) m.set(String(e.estacion.id), e.precio);
+  }
+  return m;
+}
+
+async function geoFetch(prov: string, product: number | null): Promise<{ precio: number | null; estacion?: GeoStation }[] | null> {
   const body = {
     tipoEstacion: "EESS", idProvincia: prov, idMunicipio: null, idProducto: product, rotulo: "",
     eessEconomicas: false, conPlanesDescuento: false, horarioInicial: null, horarioFinal: null, calle: "",
@@ -95,12 +117,8 @@ async function geoPrices(prov: string, product: number): Promise<Map<string, num
         await res.body?.cancel().catch(() => {});
         continue;
       }
-      const j = (await res.json()) as { estaciones?: { precio: number | null; estacion?: { id?: number } }[] };
-      const m = new Map<string, number>();
-      for (const e of j.estaciones ?? []) {
-        if (e.estacion?.id != null && typeof e.precio === "number" && e.precio > 0) m.set(String(e.estacion.id), e.precio);
-      }
-      return m;
+      const j = (await res.json()) as { estaciones?: { precio: number | null; estacion?: GeoStation }[] };
+      return j.estaciones ?? [];
     } catch {
       // se reintenta una vez
     }
@@ -112,6 +130,9 @@ async function geoPrices(prov: string, product: number): Promise<Map<string, num
 async function geoUpdate(provs: string[]) {
   const { data: rows, error } = await supa.from("precios_copia").select("prov,data").in("prov", provs);
   if (error) return { ok: false, error: error.message };
+  const { data: masters } = await supa.from("copia_maestro").select("prov,data").in("prov", provs);
+  const masterBy = new Map<string, Raw[]>((masters ?? []).map((m: { prov: string; data: Raw[] }) => [m.prov, m.data]));
+  const { data: munRows } = await supa.from("municipios_ids").select("prov,nombre,id").in("prov", provs);
   const fecha = madridNow();
   const now = new Date().toISOString();
   const done: string[] = [];
@@ -129,7 +150,33 @@ async function geoUpdate(provs: string[]) {
       continue;
     }
     const fmt = (n: number) => n.toFixed(3).replace(".", ",");
-    const updated = data.map((st) => {
+    // Gasolineras que el Geoportal tiene con precio pero faltan en la copia: se reponen con su ficha guardada
+    const have = new Set(data.map((st) => st["IDEESS"]));
+    const withPrice = new Set(results.flatMap((m) => (m ? [...m.keys()] : [])));
+    const restored = (masterBy.get(row.prov) ?? []).filter((st) => !have.has(st["IDEESS"]) && withPrice.has(st["IDEESS"]));
+    for (const st of restored) have.add(st["IDEESS"]);
+    // Y si no hay ficha guardada, se hace con la del Geoportal (el municipio se busca por su nombre)
+    const missing = [...withPrice].filter((id) => !have.has(id));
+    if (missing.length) {
+      const geo = await geoStations(row.prov);
+      const munId = new Map<string, string>();
+      for (const st of [...data, ...(masterBy.get(row.prov) ?? [])]) munId.set(norm(st["Municipio"]), st["IDMunicipio"]);
+      for (const m of munRows ?? []) if (m.prov === row.prov && !munId.has(m.nombre)) munId.set(m.nombre, m.id);
+      const c = (v?: number) => (typeof v === "number" ? v.toFixed(6).replace(".", ",") : "");
+      const want = new Set(missing);
+      for (const g of geo ?? []) {
+        const id = String(g.id ?? "");
+        const mid = munId.get(norm(g.municipio ?? ""));
+        if (!want.has(id) || !mid || !g.coordenadaY_dec || !g.coordenadaX_dec) continue;
+        restored.push({
+          IDEESS: id, IDMunicipio: mid, IDProvincia: row.prov, "Rótulo": g.rotulo ?? "", "Dirección": g.direccion ?? "",
+          Localidad: (g.localidad ?? "").trim(), Municipio: g.municipio ?? "", Provincia: g.provincia ?? "", "C.P.": g.codPostal ?? "",
+          Horario: g.horario ?? "", Latitud: c(g.coordenadaY_dec), "Longitud (WGS84)": c(g.coordenadaX_dec),
+        });
+      }
+    }
+    const base = restored.length ? [...data, ...restored] : data;
+    const updated = base.map((st) => {
       const o = { ...st };
       GEO_PRODUCTS.forEach(([, field], i) => {
         const m = results[i];
@@ -178,14 +225,22 @@ Deno.serve(async (req) => {
   // Una parte del plan B (la lanza la propia función)
   const chunk = url.searchParams.get("geo");
   if (chunk != null) {
-    const i = Number(chunk);
-    const provs = PROVS.filter((_, k) => k % GEO_CHUNKS === i);
+    const provs = (url.searchParams.get("provs") ?? "").split(",").filter((p) => PROVS.includes(p));
     return Response.json(await geoUpdate(provs));
   }
 
   const forceGeo = url.searchParams.get("forzar") === "geo"; // para probar el plan B
   const min = forceGeo ? "forzado" : await fromMinistry();
 
+  // Cuántas gasolineras tiene ahora la copia de cada provincia
+  const { data: counts } = await supa.rpc("copia_recuentos");
+  // Referencia: las gasolineras que tenía la provincia la última vez que el Ministerio dio la lista completa
+  const before = new Map<string, number>((counts ?? []).map((r: { prov: string; ref_n: number }) => [r.prov, r.ref_n]));
+
+  // Provincias que se guardan del Ministerio y las que van al Geoportal
+  const needGeo: string[] = [];
+  let fromMin = 0;
+  let stations = 0;
   if (typeof min !== "string") {
     const byProv = new Map<string, Raw[]>();
     for (const r of min.list) {
@@ -194,21 +249,46 @@ Deno.serve(async (req) => {
       if (!byProv.has(p)) byProv.set(p, []);
       byProv.get(p)!.push(trim(r));
     }
+    // El 21-12-2026 el Ministerio dio 9.112 de ~11.500 gasolineras y Barcelona se quedó con 350 de ~800.
+    // Una provincia solo se guarda del Ministerio si trae al menos el 90 % de las que ya había; si no, Geoportal.
     const now = new Date().toISOString();
-    const rows = [...byProv].map(([prov, data]) => ({ prov, fecha: min.fecha, data, updated_at: now }));
-    // por tandas, para no mandar un único envío enorme
+    const complete = min.list.length >= 11000; // lista de toda España completa: sirve de nueva referencia
+    const rows: { prov: string; fecha: string; data: Raw[]; updated_at: string; ref_n: number }[] = [];
+    for (const prov of PROVS) {
+      const data = byProv.get(prov) ?? [];
+      const prev = before.get(prov) ?? 0;
+      if (data.length && data.length >= prev * 0.9) {
+        rows.push({ prov, fecha: min.fecha, data, updated_at: now, ref_n: complete ? data.length : prev || data.length });
+      } else needGeo.push(prov);
+    }
     for (let i = 0; i < rows.length; i += 10) {
       const { error } = await supa.from("precios_copia").upsert(rows.slice(i, i + 10));
       if (error) return Response.json({ ok: false, error: error.message }, { status: 500 });
     }
-    return Response.json({ ok: true, fuente: "ministerio", fecha: min.fecha, provincias: rows.length, gasolineras: min.list.length });
+    if (complete) {
+      // Fichas de las gasolineras (sin precios): si un día falta alguna en la copia, el Geoportal la puede reponer
+      const master = [...byProv].map(([prov, data]) => ({
+        prov,
+        data: data.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith("Precio ")))),
+        updated_at: now,
+      }));
+      for (let i = 0; i < master.length; i += 10) await supa.from("copia_maestro").upsert(master.slice(i, i + 10));
+    }
+    fromMin = rows.length;
+    stations = rows.reduce((a, r) => a + r.data.length, 0);
+  } else {
+    needGeo.push(...PROVS);
+  }
+  if (!needGeo.length) {
+    return Response.json({ ok: true, fuente: "ministerio", fecha: (min as { fecha: string }).fecha, provincias: fromMin, gasolineras: stations });
   }
 
-  // Plan B: Geoportal, repartido en varias ejecuciones a la vez
+  // Plan B: Geoportal para las que faltan, repartido en varias ejecuciones a la vez
   const self = `${Deno.env.get("SUPABASE_URL")}/functions/v1/precios-copia`;
+  const groups = Array.from({ length: GEO_CHUNKS }, (_, i) => needGeo.filter((_, k) => k % GEO_CHUNKS === i)).filter((g) => g.length);
   const parts = await Promise.all(
-    Array.from({ length: GEO_CHUNKS }, (_, i) =>
-      fetch(`${self}?geo=${i}`, { method: "POST", headers: { "x-sync-token": token, "Content-Type": "application/json" }, body: "{}" })
+    groups.map((g, i) =>
+      fetch(`${self}?geo=${i}&provs=${g.join(",")}`, { method: "POST", headers: { "x-sync-token": token, "Content-Type": "application/json" }, body: "{}" })
         .then((r) => r.json())
         .catch((e) => ({ ok: false, error: String(e) })),
     ),
@@ -216,7 +296,14 @@ Deno.serve(async (req) => {
   const done = parts.flatMap((p) => p.done ?? []);
   const skipped = parts.flatMap((p) => p.skipped ?? []);
   return Response.json(
-    { ok: done.length > 0, fuente: "geoportal", ministerio: min, provincias: done.length, sin_actualizar: skipped, partes: parts.map((p) => p.error ?? "ok") },
-    { status: done.length > 0 ? 200 : 502 },
+    {
+      ok: fromMin + done.length > 0,
+      fuente: fromMin ? "ministerio+geoportal" : "geoportal",
+      ministerio: typeof min === "string" ? min : `${fromMin} provincias`,
+      geoportal: done.length,
+      sin_actualizar: skipped,
+      partes: parts.map((p) => p.error ?? "ok"),
+    },
+    { status: fromMin + done.length > 0 ? 200 : 502 },
   );
 });
