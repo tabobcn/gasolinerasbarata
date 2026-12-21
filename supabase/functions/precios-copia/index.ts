@@ -198,7 +198,7 @@ async function fromMinistry(): Promise<{ list: Raw[]; fecha: string } | string> 
   const errors: string[] = [];
   for (const url of URLS_ES) {
     try {
-      const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(60_000) });
+      const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(25_000) });
       if (!res.ok) {
         await res.body?.cancel().catch(() => {});
         errors.push(`${new URL(url).host} ${res.status}`);
@@ -250,14 +250,16 @@ Deno.serve(async (req) => {
       byProv.get(p)!.push(trim(r));
     }
     // El 21-12-2026 el Ministerio dio 9.112 de ~11.500 gasolineras y Barcelona se quedó con 350 de ~800.
-    // Una provincia solo se guarda del Ministerio si trae al menos el 90 % de las que ya había; si no, Geoportal.
+    // Una provincia solo se guarda del Ministerio si trae casi todas las que debería (98 %); si no, Geoportal.
     const now = new Date().toISOString();
-    const complete = min.list.length >= 11000; // lista de toda España completa: sirve de nueva referencia
+    // Lista de toda España completa (99 % de lo esperado): se acepta entera y sirve de nueva referencia
+    const expected = [...before.values()].reduce((a, n) => a + n, 0);
+    const complete = min.list.length >= Math.max(11000, expected * 0.99);
     const rows: { prov: string; fecha: string; data: Raw[]; updated_at: string; ref_n: number }[] = [];
     for (const prov of PROVS) {
       const data = byProv.get(prov) ?? [];
       const prev = before.get(prov) ?? 0;
-      if (data.length && data.length >= prev * 0.9) {
+      if (data.length && (complete || data.length >= prev - Math.max(1, Math.floor(prev * 0.02)))) {
         rows.push({ prov, fecha: min.fecha, data, updated_at: now, ref_n: complete ? data.length : prev || data.length });
       } else needGeo.push(prov);
     }

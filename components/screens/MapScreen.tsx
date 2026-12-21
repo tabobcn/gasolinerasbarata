@@ -51,7 +51,6 @@ export function MapScreen({ embedded }: { embedded?: "fuel" | "charge" } = {}) {
   const el = useRef<HTMLDivElement>(null);
   const mapRef = useRef<ML.Map | null>(null);
   const libRef = useRef<typeof ML | null>(null);
-  const markersRef = useRef<ML.Marker[]>([]);
   const meRef = useRef<ML.Marker | null>(null);
   const [compact, setCompact] = useState(false); // con el mapa alejado, puntos en vez de etiquetas
   const [center, setCenter] = useState<{ lat: number; lon: number } | null>(null); // centro de la consulta
@@ -186,66 +185,80 @@ export function MapScreen({ embedded }: { embedded?: "fuel" | "charge" } = {}) {
     setMoved(false);
   }, [moved, center, settings.radius]);
 
-  // Pintar marcadores
+  // Pintar marcadores. Cada pin se sabe dibujar normal o elegido: al tocar uno solo se rehacen ese y el anterior
+  // (antes se rehacían todos, y con 300 gasolineras en pantalla el móvil daba un tirón).
+  const pinsRef = useRef(new Map<string, { marker: ML.Marker; make: (on: boolean) => ML.Marker }>());
+  const onRef = useRef<string | null>(null); // pin que está dibujado como elegido
+  const selPin = (mode === "charge" ? selCh?.ch.id : selected?.id) ?? null;
+  const selPinRef = useRef(selPin);
+  selPinRef.current = selPin;
   useEffect(() => {
     const lib = libRef.current;
     const map = mapRef.current;
     if (!lib || !map || !ready) return;
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
-    if (mode === "charge") {
-      const selId = selCh?.ch.id;
-      const ordered = [...chargers].sort((a, b) => (a.ch.id === selId ? 1 : 0) - (b.ch.id === selId ? 1 : 0));
-      for (const x of ordered) {
-        const price = chargerPrice(x, car);
-        const on = x.ch.id === selId;
-        const st = cpoStyle(x.ch.party, x.ch.operator);
-        const off = (car.electric && !x.compatible) || x.allDown;
-        const doubt = displayGroup(x, car)?.doubtful ?? false;
-        const color = x.allDown ? "#B5341A" : off || doubt ? "#5B6675" : price != null ? "#1F4FD1" : "#5B6675";
+    const pins = pinsRef.current;
+    const clear = () => {
+      pins.forEach((x) => x.marker.remove());
+      pins.clear();
+      onRef.current = null;
+    };
+    clear();
+    const place = (id: string, at: [number, number], draw: (node: HTMLButtonElement, on: boolean) => void) => {
+      const make = (on: boolean) => {
         const wrap = document.createElement("div");
         const node = document.createElement("button");
         wrap.appendChild(node);
         node.type = "button";
-        node.className = compact && !on ? "pin-dot" : `pin ev${on ? " on" : ""}${off ? " off" : ""}`;
-        node.setAttribute("aria-label", `${chargerName(x.ch)}, ${price != null ? `${euro(price)} euros el kWh` : "precio no disponible"}`);
-        if (compact && !on) {
-          node.style.background = color;
-        } else {
+        draw(node, on);
+        node.addEventListener("click", (e) => {
+          e.stopPropagation();
+          setSel(id);
+        });
+        return new lib.Marker({ element: wrap, anchor: compact && !on ? "center" : "bottom" }).setLngLat(at).addTo(map);
+      };
+      const on = id === selPinRef.current;
+      if (on) onRef.current = id;
+      pins.set(id, { marker: make(on), make });
+    };
+    const selFirst = (id: string) => (id === selPinRef.current ? 1 : 0); // el elegido, el último: queda encima
+
+    if (mode === "charge") {
+      for (const x of [...chargers].sort((p, q) => selFirst(p.ch.id) - selFirst(q.ch.id))) {
+        const price = chargerPrice(x, car);
+        const st = cpoStyle(x.ch.party, x.ch.operator);
+        const off = (car.electric && !x.compatible) || x.allDown;
+        const doubt = displayGroup(x, car)?.doubtful ?? false;
+        const color = x.allDown ? "#B5341A" : off || doubt ? "#5B6675" : price != null ? "#1F4FD1" : "#5B6675";
+        place(x.ch.id, [x.ch.lon, x.ch.lat], (node, on) => {
+          node.className = compact && !on ? "pin-dot" : `pin ev${on ? " on" : ""}${off ? " off" : ""}`;
+          node.setAttribute("aria-label", `${chargerName(x.ch)}, ${price != null ? `${euro(price)} euros el kWh` : "precio no disponible"}`);
+          if (compact && !on) {
+            node.style.background = color;
+            return;
+          }
           node.innerHTML = `<span class="pin-pill">
               <span class="pin-tile" style="background:${st.bg};color:${st.fg}">${esc(st.mark)}</span>
               <span class="pin-price" style="${on ? "" : `color:${color}`}">${price != null ? euro(price) : BOLT}</span>
             </span><span class="pin-tip"></span>`;
-        }
-        node.addEventListener("click", (e) => {
-          e.stopPropagation();
-          setSel(x.ch.id);
         });
-        const m = new lib.Marker({ element: wrap, anchor: compact && !on ? "center" : "bottom" }).setLngLat([x.ch.lon, x.ch.lat]).addTo(map);
-        markersRef.current.push(m);
       }
-      return;
+      return clear;
     }
     // primero las caras y al final las baratas y la seleccionada, para que queden encima
-    const ordered = [...stations].sort((a, b) => b.prices[fuel]! - a.prices[fuel]!);
-    const selId = selected?.id;
-    ordered.sort((a, b) => (a.id === selId ? 1 : 0) - (b.id === selId ? 1 : 0));
-    for (const s of ordered) {
+    const favSet = new Set(favIds.split(","));
+    for (const s of [...stations].sort((p, q) => selFirst(p.id) - selFirst(q.id) || q.prices[fuel]! - p.prices[fuel]!)) {
       const p = s.prices[fuel]!;
       const lv = levelFor(p, avg);
-      const on = s.id === selId;
-      const fav = favIds.split(",").includes(s.id);
+      const fav = favSet.has(s.id);
       const b = brandStyle(s.brand);
-      const wrap = document.createElement("div");
-      const node = document.createElement("button");
-      wrap.appendChild(node);
-      node.type = "button";
-      node.className = compact && !on ? `pin-dot${fav ? " fav" : ""}` : `pin${on ? " on" : ""}`;
       const shown = paidPrice(s, fuel) ?? p; // con descuento en saldo se enseña lo que se paga
-      node.setAttribute("aria-label", `${s.name}, ${fmtPrice(shown)} euros${fav ? ", favorita" : ""}`);
-      if (compact && !on) {
-        node.style.background = lv.color;
-      } else {
+      place(s.id, [s.lon, s.lat], (node, on) => {
+        node.className = compact && !on ? `pin-dot${fav ? " fav" : ""}` : `pin${on ? " on" : ""}`;
+        node.setAttribute("aria-label", `${s.name}, ${fmtPrice(shown)} euros${fav ? ", favorita" : ""}`);
+        if (compact && !on) {
+          node.style.background = lv.color;
+          return;
+        }
         node.innerHTML = `<span class="pin-pill">
             ${
               b.logo
@@ -254,15 +267,25 @@ export function MapScreen({ embedded }: { embedded?: "fuel" | "charge" } = {}) {
             }
             <span class="pin-price" style="${on ? "" : `color:${lv.color}`}">${fmtPrice(shown)}</span>${fav ? `<span class="pin-star" aria-hidden="true">★</span>` : ""}
           </span><span class="pin-tip"></span>`;
-      }
-      node.addEventListener("click", (e) => {
-        e.stopPropagation();
-        setSel(s.id);
       });
-      const m = new lib.Marker({ element: wrap, anchor: compact && !on ? "center" : "bottom" }).setLngLat([s.lon, s.lat]).addTo(map);
-      markersRef.current.push(m);
     }
-  }, [stations, fuel, avg, selected?.id, compact, ready, mode, chargers, selCh?.ch.id, favIds]); // eslint-disable-line react-hooks/exhaustive-deps
+    return clear;
+  }, [stations, fuel, avg, compact, ready, mode, chargers, favIds]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Cambiar el pin elegido
+  useEffect(() => {
+    const pins = pinsRef.current;
+    const redraw = (id: string | null, on: boolean) => {
+      const x = id ? pins.get(id) : undefined;
+      if (!x) return;
+      x.marker.remove();
+      x.marker = x.make(on);
+    };
+    if (onRef.current === selPin) return;
+    redraw(onRef.current, false);
+    redraw(selPin, true);
+    onRef.current = selPin && pins.has(selPin) ? selPin : null;
+  }, [selPin]);
 
   // Mi posición
   useEffect(() => {

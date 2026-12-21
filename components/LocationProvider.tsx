@@ -94,7 +94,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     // En las páginas por ciudad (para Google) no pedimos el GPS nada más entrar
-    const seoPage = window.location.pathname.startsWith("/gasolineras");
+    const seoPage = /^\/(gasolineras|cargadores|privacidad|aviso-legal|soporte|instalar|eliminar-datos)(\/|$)/.test(window.location.pathname);
     // 2) Última ubicación conocida mientras llega el GPS
     const last = lastLocationStore.get();
     if (last) {
@@ -111,6 +111,20 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     if (window.location.pathname === "/" && onboardingPending()) return;
     locate();
   }, [locate]);
+
+  // Al volver a la app después de un rato (se queda abierta en segundo plano y mientras tanto te has movido), se
+  // actualiza la posición. Si se eligió un sitio a mano o no hay permiso, no se toca nada.
+  const src = loc?.source;
+  const label = loc?.label;
+  useEffect(() => {
+    if ((status !== "ok" && status !== "error") || label || (src !== "gps" && src !== "saved")) return;
+    const since = Date.now();
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && Date.now() - since > 3 * 60_000) locate();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [status, src, label, gps, locate]);
 
   const value = useMemo(() => ({ loc, gps, status, ready, locate, setPlace }), [loc, gps, status, ready, locate, setPlace]);
   return <LocationContext.Provider value={value}>{children}</LocationContext.Provider>;

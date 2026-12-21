@@ -402,7 +402,7 @@ export function StationDetail({ id, m, initial }: { id: string; m: string | null
             </div>
 
             <p className="source">
-              {data!.backup ? "Últimos precios guardados (el servicio oficial no responde ahora)" : timeAgo(data!.updatedAt)} · Fuente oficial:{" "}
+              {timeAgo(data!.updatedAt)} · Fuente oficial:{" "}
               <a href="https://geoportalgasolineras.es" target="_blank" rel="noopener">
                 Ministerio (Geoportal de Gasolineras)
               </a>{" "}

@@ -104,7 +104,7 @@ export function Favorites() {
             {favs.map((f) => {
               const it = lookup.data!.items.find((x) => x.station.id === f.id);
               const now = it?.station.prices[fuel];
-              const myDisc = it ? discountFor(it.station.brand, discState) : null;
+              const myDisc = it ? discountFor(it.station.brand, discState, it.station.id) : null;
               const saldo = myDisc?.kind === "saldo";
               const shown = now != null && myDisc && !saldo ? now - discOff(myDisc, now) : now;
               const before = it?.yesterday?.[fuel];

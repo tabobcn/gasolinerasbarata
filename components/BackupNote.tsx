@@ -10,8 +10,12 @@ function when(iso: string | null): string {
   return day(d) === day(new Date()) ? `de las ${hour}` : `del ${d.toLocaleDateString("es-ES", { ...tz, day: "numeric", month: "short" })}, ${hour}`;
 }
 
-/** Aviso cuando el Ministerio no responde y se enseñan los últimos precios guardados */
+/** La copia se renueva cada media hora: hasta aquí son los precios actuales y no hay nada que avisar */
+const FRESH_MS = 65 * 60_000;
+
+/** Aviso cuando el Ministerio no responde y los últimos precios guardados ya tienen un rato */
 export function BackupNote({ updatedAt }: { updatedAt: string | null }) {
+  if (updatedAt && Date.now() - Date.parse(updatedAt) < FRESH_MS) return null;
   return (
     <div className="backup-note" role="status">
       <Icon name="info" size={18} />
