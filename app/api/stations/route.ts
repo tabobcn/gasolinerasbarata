@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(body, {
       // Una respuesta sin gasolineras no se guarda en la caché: si es un fallo pasajero, se arregla sola al momento
       // Con la copia de seguridad, caché corta: en cuanto vuelva el Ministerio se ven los precios nuevos
-      headers: { "Cache-Control": !stations.length ? "no-store" : ds.backup ? "public, s-maxage=60" : "public, s-maxage=600, stale-while-revalidate=1800" },
+      headers: { "Cache-Control": !stations.length ? "no-store" : ds.backup ? "public, s-maxage=60" : "public, s-maxage=300, stale-while-revalidate=300" },
     });
   } catch (e) {
     console.error("[api]", (e as Error).message); // el detalle se queda en el registro del servidor

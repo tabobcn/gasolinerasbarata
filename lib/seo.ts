@@ -1,5 +1,6 @@
 import "server-only";
-import { fillGaps, normalizeList, provinceBackup } from "./ministry";
+import { cache } from "react";
+import { fillProvince, normalizeList, provinceBackup } from "./ministry";
 import { ministryFetch } from "./ministryFetch";
 import type { FuelKey } from "./fuels";
 import type { Station } from "./types";
@@ -80,21 +81,23 @@ export type ProvinceData = { updatedAt: string | null; stations: Station[] };
 /**
  * Precios de una provincia para las páginas por ciudad. Usa la caché de datos de Next (15 min),
  * así las páginas se pueden servir ya hechas (ISR) sin llamar al Ministerio en cada visita.
+ * "revalidate": Next rehace la página con el plazo MÁS CORTO de sus datos, así que las páginas que solo usan los
+ * municipios (cargadores, mapa del sitio) piden un plazo largo. Con cache() título y página comparten la lectura.
  */
-export async function provinceData(provId: string): Promise<ProvinceData> {
+export const provinceData = cache(async (provId: string, revalidate = 900): Promise<ProvinceData> => {
   try {
-    const res = await ministryFetch(`/EstacionesTerrestres/FiltroProvincia/${provId}`, { next: { revalidate: 900 } });
+    const res = await ministryFetch(`/EstacionesTerrestres/FiltroProvincia/${provId}`, { next: { revalidate } });
     if (!res.ok) throw new Error(`Ministerio respondió ${res.status}`);
     const d = normalizeList(await res.json());
     if (!d.stations.length) throw new Error("El Ministerio ha devuelto una lista vacía");
-    return await fillGaps(d, () => provinceBackup(provId));
+    return await fillProvince(d, provId, revalidate);
   } catch (e) {
     // Si el Ministerio no responde, los últimos precios guardados (copia de Supabase) en vez de una página vacía
-    const b = await provinceBackup(provId);
+    const b = await provinceBackup(provId, revalidate);
     if (b) return b;
     throw e;
   }
-}
+});
 
 export type Municipality = { id: string; name: string; slug: string; count: number; lat: number; lon: number };
 

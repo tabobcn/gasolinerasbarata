@@ -24,7 +24,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       yesterday: yest?.find((s) => s.id === id)?.prices ?? null,
     };
     return NextResponse.json(body, {
-      headers: { "Cache-Control": today.backup ? "public, s-maxage=60" : "public, s-maxage=600, stale-while-revalidate=1800" },
+      headers: { "Cache-Control": today.backup ? "public, s-maxage=60" : "public, s-maxage=300, stale-while-revalidate=300" },
     });
   } catch (e) {
     console.error("[api]", (e as Error).message); // el detalle se queda en el registro del servidor

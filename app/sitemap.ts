@@ -27,7 +27,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const grid = await chargerGrid().catch(() => null);
   // Municipios: de 8 en 8 provincias para no saturar al Ministerio. Si falla alguna, se queda sin sus municipios hoy.
   for (let i = 0; i < PROVINCES.length; i += 8) {
-    const batch = await Promise.all(PROVINCES.slice(i, i + 8).map((p) => provinceData(p.id).then((d) => ({ p, d })).catch(() => null)));
+    const batch = await Promise.all(PROVINCES.slice(i, i + 8).map((p) => provinceData(p.id, revalidate).then((d) => ({ p, d })).catch(() => null)));
     for (const r of batch) {
       if (!r) continue;
       const muns = municipalitiesOf(r.d.stations);

@@ -29,18 +29,9 @@ export default async function Page({ params }: Props) {
   const p = provinceBySlug((await params).provincia);
   if (!p) notFound();
   const slug = provinceSlug(p);
-  const [data, grid] = await Promise.all([provinceData(p.id).catch(() => null), chargerGrid().catch(() => null)]);
-  if (!data || !grid) {
-    return (
-      <div className="screen with-nav">
-        <div className="stack-16 pad-x top seo">
-          <h1 className="h1 big">Cargadores en {p.name}</h1>
-          <p className="b15">Ahora mismo no podemos cargar los puntos de recarga. Vuelve a intentarlo en unos minutos.</p>
-        </div>
-        <BottomNav />
-      </div>
-    );
-  }
+  const [data, grid] = await Promise.all([provinceData(p.id, revalidate).catch(() => null), chargerGrid().catch(() => null)]);
+  // Sin datos: se da error para que Next siga enseñando la última página buena en vez de guardar una vacía
+  if (!data || !grid) throw new Error("Sin datos para la página de la provincia");
   const muns = municipalitiesOf(data.stations);
   const areas = areasOf(muns, data.stations);
   const rows = muns

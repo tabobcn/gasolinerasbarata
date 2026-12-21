@@ -29,17 +29,8 @@ export default async function Page({ params }: Props) {
   const p = provinceBySlug((await params).provincia);
   if (!p) notFound();
   const data = await provinceData(p.id).catch(() => null);
-  if (!data) {
-    return (
-      <div className="screen with-nav">
-        <div className="stack-16 pad-x top seo">
-          <h1 className="h1 big">Gasolineras en {p.name}</h1>
-          <p className="b15">Ahora mismo no podemos cargar los precios del Ministerio. Vuelve a intentarlo en unos minutos.</p>
-        </div>
-        <BottomNav />
-      </div>
-    );
-  }
+  // Sin datos: se da error para que Next siga enseñando la última página buena en vez de guardar una vacía
+  if (!data) throw new Error("Sin datos para la página de la provincia");
   const muns = municipalitiesOf(data.stations);
   const sums = SEO_FUELS.map((f) => fuelSummary(data.stations, f));
   const g95 = sums[0];

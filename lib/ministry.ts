@@ -1,4 +1,5 @@
 import "server-only";
+import { unstable_cache } from "next/cache";
 import { FUELS } from "./fuels";
 import type { Prices, Station } from "./types";
 import { brandKey, fixMunicipality, stationName } from "./brands";
@@ -12,7 +13,7 @@ import { SUPABASE_KEY, SUPABASE_URL } from "./config";
  * API pública del Ministerio (precios de carburantes). Gratuita, sin clave.
  * Las direcciones del servicio están en ministryFetch.ts.
  */
-const TTL_MS = 20 * 60 * 1000; // el Ministerio actualiza cada ~30 min
+const TTL_MS = 10 * 60 * 1000; // el Ministerio actualiza cada ~30 min
 
 type RawStation = Record<string, string>;
 type RawResponse = { Fecha: string; ListaEESSPrecio: RawStation[]; ResultadoConsulta: string };
@@ -88,10 +89,9 @@ export function normalize(r: RawStation): Station | null {
   };
 }
 
-async function getJSON(path: string, revalidate: number | false): Promise<RawResponse> {
-  // Precios de hoy: siempre frescos (ya hay caché en memoria de 20 min y en la CDN).
-  // Históricos: caché larga de Next, porque los días pasados no cambian.
-  const res = await ministryFetch(path, revalidate === 0 ? { cache: "no-store" } : { next: { revalidate } });
+/** Siempre frescos: ya hay caché en memoria de 10 min y en la CDN (los días pasados se guardan aparte, ver historyDay) */
+async function getJSON(path: string): Promise<RawResponse> {
+  const res = await ministryFetch(path, { cache: "no-store" });
   if (!res.ok) throw new Error(`Ministerio respondió ${res.status}`);
   return (await res.json()) as RawResponse;
 }
@@ -132,7 +132,7 @@ function toDataset(raw: RawResponse): Dataset {
 
 /**
  * A veces el Ministerio contesta "OK" con la lista vacía (pasó el 16-11-2026 con Barcelona). Si se guardara,
- * la zona se quedaría sin gasolineras 20 minutos. Se trata como un fallo: se sirven los datos anteriores si los
+ * la zona se quedaría sin gasolineras un buen rato. Se trata como un fallo: se sirven los datos anteriores si los
  * hay y, si no, se avisa del error para que se reintente.
  */
 function notEmpty(d: Dataset): Dataset {
@@ -144,17 +144,9 @@ function notEmpty(d: Dataset): Dataset {
  * Copia de seguridad (Supabase, tabla precios_copia, la rellena cada 30 min la función "precios-copia").
  * Solo se usa si el Ministerio falla: así se ven los últimos precios buenos, con su hora, en vez de un error.
  */
-async function loadBackup(path: string, init?: RequestInit): Promise<Dataset | null> {
+async function loadBackup(path: string, init?: RequestInit, revalidate = 0): Promise<Dataset | null> {
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
-      ...init,
-      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json", Accept: "application/json" },
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) return null;
-    const rows = (await res.json()) as { fecha: string; data: RawStation[] }[];
-    const row = rows[0];
+    const row = await backupRow<{ fecha: string; data: RawStation[] }>(path, init, revalidate);
     if (!row?.data?.length) return null;
     const ds = toDataset({ Fecha: row.fecha, ListaEESSPrecio: row.data, ResultadoConsulta: "copia" });
     return ds.stations.length ? { ...ds, backup: true } : null;
@@ -163,18 +155,44 @@ async function loadBackup(path: string, init?: RequestInit): Promise<Dataset | n
   }
 }
 
-/** Intenta el Ministerio; si falla, la copia; si tampoco hay copia, el error original */
+/**
+ * Primera fila de una consulta a la copia. OJO: en las páginas por ciudad (guardadas con ISR) hay que pasar
+ * "revalidate": con "no-store" Next da un error 500 en toda la página (pasó del 17 al 21-12-2026).
+ */
+async function backupRow<T>(path: string, init: RequestInit | undefined, revalidate: number): Promise<T | null> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    ...init,
+    headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json", Accept: "application/json" },
+    ...(revalidate > 0 ? { next: { revalidate } } : { cache: "no-store" as const }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) return null;
+  return ((await res.json()) as T[])[0] ?? null;
+}
+
+const PATIENCE_MS = 3500;
+
+/**
+ * Intenta el Ministerio; si falla o tarda más de 3,5 s, la copia (que tiene menos de media hora) para no hacer
+ * esperar a nadie. Si tampoco hay copia, se espera al Ministerio hasta el final.
+ */
 async function withBackup(live: () => Promise<Dataset>, backup: () => Promise<Dataset | null>): Promise<Dataset> {
-  try {
-    return await live();
-  } catch (e) {
-    const b = await backup();
-    if (b) {
-      console.warn("[ministerio] sin respuesta, se usa la copia de", b.updatedAt, "·", (e as Error).message);
-      return b;
-    }
-    throw e;
+  const attempt = live().then(
+    (ds) => ({ ds, error: null }),
+    (error: unknown) => ({ ds: null, error }),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const first = await Promise.race([attempt, new Promise<null>((r) => (timer = setTimeout(() => r(null), PATIENCE_MS)))]);
+  clearTimeout(timer);
+  if (first?.ds) return first.ds;
+  const b = await backup();
+  if (b) {
+    console.warn("[ministerio] se usa la copia de", b.updatedAt, "·", first ? String((first.error as Error)?.message ?? first.error) : "tarda demasiado");
+    return b;
   }
+  const last = await attempt;
+  if (last.ds) return last.ds;
+  throw last.error;
 }
 
 /**
@@ -195,18 +213,30 @@ async function fillGaps(live: Dataset, backup: () => Promise<Dataset | null>): P
   return { ...live, stations: [...live.stations, ...missing] };
 }
 
+/**
+ * Completa la lista de una provincia, pero solo se baja la copia entera (cientos de KB) si de verdad faltan
+ * gasolineras: primero se mira cuántas debería haber, que son unos pocos bytes.
+ */
+export async function fillProvince(live: Dataset, provId: string, revalidate = 0): Promise<Dataset> {
+  const ref = /^\d{2}$/.test(provId)
+    ? await backupRow<{ ref_n: number | null }>(`precios_copia?prov=eq.${provId}&select=ref_n`, undefined, revalidate).catch(() => null)
+    : null;
+  if (ref?.ref_n && live.stations.length >= ref.ref_n - Math.max(1, Math.floor(ref.ref_n * 0.01))) return live;
+  return fillGaps(live, () => provinceBackup(provId, revalidate));
+}
+
 export function provinceStations(provId: string): Promise<Dataset> {
   return cached(`p:${provId}`, () =>
     withBackup(
-      async () => fillGaps(notEmpty(toDataset(await getJSON(`/EstacionesTerrestres/FiltroProvincia/${provId}`, 0))), () => provinceBackup(provId)),
+      async () => fillProvince(notEmpty(toDataset(await getJSON(`/EstacionesTerrestres/FiltroProvincia/${provId}`))), provId),
       () => provinceBackup(provId),
     ),
   );
 }
 
 /** Copia de seguridad de una provincia (o null si no hay): para las páginas por ciudad cuando el Ministerio no responde */
-export function provinceBackup(provId: string): Promise<Dataset | null> {
-  return /^\d{2}$/.test(provId) ? loadBackup(`precios_copia?prov=eq.${provId}&select=fecha,data`) : Promise.resolve(null);
+export function provinceBackup(provId: string, revalidate = 0): Promise<Dataset | null> {
+  return /^\d{2}$/.test(provId) ? loadBackup(`precios_copia?prov=eq.${provId}&select=fecha,data`, undefined, revalidate) : Promise.resolve(null);
 }
 
 /** "0861" y "861" son el mismo municipio: una sola entrada de caché y una sola dirección del Ministerio */
@@ -224,7 +254,7 @@ export function municipalityStations(munIdRaw: string): Promise<Dataset> {
   return cached(`m:${munId}`, () =>
     withBackup(
       async () =>
-        fillGaps(notEmpty(toDataset(await getJSON(`/EstacionesTerrestres/FiltroMunicipio/${munId}`, 0))), () =>
+        fillGaps(notEmpty(toDataset(await getJSON(`/EstacionesTerrestres/FiltroMunicipio/${munId}`))), () =>
           loadBackup("rpc/copia_municipio", { method: "POST", body: JSON.stringify({ mun: munId }) }),
         ),
       () => loadBackup("rpc/copia_municipio", { method: "POST", body: JSON.stringify({ mun: munId }) }),
@@ -232,11 +262,20 @@ export function municipalityStations(munIdRaw: string): Promise<Dataset> {
   );
 }
 
-/** Precios de un municipio en un día pasado (dd-mm-aaaa). Los días pasados no cambian: caché larga. */
-export async function municipalityHistory(munIdRaw: string, ddmmyyyy: string): Promise<Station[]> {
-  const munId = canonMun(munIdRaw);
-  const raw = await getJSON(`/EstacionesTerrestresHist/FiltroMunicipio/${ddmmyyyy}/${munId}`, 60 * 60 * 24 * 30);
-  return raw.ListaEESSPrecio.map(normalize).filter((s): s is Station => s !== null);
+/**
+ * Un día pasado no cambia: se guarda un mes. Pero solo si trae datos: con el Ministerio fallando (o justo después
+ * de medianoche) contesta con la lista vacía, y guardarla dejaría un hueco de un mes en el historial.
+ */
+const historyDay = unstable_cache(
+  async (munId: string, ddmmyyyy: string): Promise<Station[]> =>
+    notEmpty(toDataset(await getJSON(`/EstacionesTerrestresHist/FiltroMunicipio/${ddmmyyyy}/${munId}`))).stations,
+  ["mun-dia-v1"],
+  { revalidate: 60 * 60 * 24 * 30 },
+);
+
+/** Precios de un municipio en un día pasado (dd-mm-aaaa) */
+export function municipalityHistory(munIdRaw: string, ddmmyyyy: string): Promise<Station[]> {
+  return historyDay(canonMun(munIdRaw), ddmmyyyy);
 }
 
 const BBOXES = PROVINCE_BBOX as unknown as Record<string, BBox>;
@@ -246,9 +285,6 @@ export function provincesFor(area: BBox): string[] {
     .filter(([, b]) => bboxIntersects(b, area))
     .map(([id]) => id);
 }
-
-/** Para las páginas por ciudad (lib/seo.ts) */
-export { fillGaps };
 
 export async function stationsInArea(area: BBox): Promise<Dataset> {
   const ids = provincesFor(area);

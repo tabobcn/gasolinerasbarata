@@ -51,17 +51,8 @@ export default async function Page({ params }: Props) {
   if (!r) notFound();
   const { p, data, mun, muns } = r;
   if (data && !mun) notFound();
-  if (!data || !mun) {
-    return (
-      <div className="screen with-nav">
-        <div className="stack-16 pad-x top seo">
-          <h1 className="h1 big">Gasolineras en {p.name}</h1>
-          <p className="b15">Ahora mismo no podemos cargar los precios del Ministerio. Vuelve a intentarlo en unos minutos.</p>
-        </div>
-        <BottomNav />
-      </div>
-    );
-  }
+  // Sin datos: se da error para que Next siga enseñando la última página buena en vez de guardar una vacía
+  if (!data || !mun) throw new Error("Sin datos para la página del municipio");
   const slug = provinceSlug(p);
   const here = data.stations.filter((s) => s.munId === mun.id);
   const sums = SEO_FUELS.map((f) => fuelSummary(here, f));

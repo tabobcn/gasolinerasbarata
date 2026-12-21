@@ -88,7 +88,10 @@ export const nationalDay = unstable_cache(
         })
         .catch(() => null),
     );
-    return summarize(enough(sets));
+    const day = summarize(enough(sets));
+    // Se guarda un mes: si el Ministerio ha dado la lista a medias, mejor no guardarla y volver a pedirla
+    if (day.count < 10000) throw new Error("Lista incompleta del Ministerio");
+    return day;
   },
   ["national-day-v1"],
   { revalidate: 60 * 60 * 24 * 30 },

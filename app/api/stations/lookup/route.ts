@@ -12,8 +12,8 @@ export async function GET(req: NextRequest) {
     .map((p) => p.split(":"))
     .filter(([id, m]) => /^\d{1,6}$/.test(id ?? "") && /^\d{1,5}$/.test(m ?? ""))
     .slice(0, 40);
-  // Como mucho 10 municipios por petición (cada uno son 2 consultas al Ministerio)
-  const muns = [...new Set(items.map(([, m]) => m))].slice(0, 10);
+  // Como mucho 20 municipios por petición (cada uno son 2 consultas al Ministerio)
+  const muns = [...new Set(items.map(([, m]) => m))].slice(0, 20);
   const yKey = daysAgo(1).key;
   const data = await inBatches(muns, 4, async (m) => {
       const [cur, yest] = await Promise.all([
@@ -35,6 +35,6 @@ export async function GET(req: NextRequest) {
   const failed = data.some((d) => !d.cur);
   return NextResponse.json(
     { updatedAt, items: out, partial: failed },
-    { headers: { "Cache-Control": failed ? "public, s-maxage=60" : "public, s-maxage=600, stale-while-revalidate=1800" } },
+    { headers: { "Cache-Control": failed ? "public, s-maxage=60" : "public, s-maxage=300, stale-while-revalidate=300" } },
   );
 }

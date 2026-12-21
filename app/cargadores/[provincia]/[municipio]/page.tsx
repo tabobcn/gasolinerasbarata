@@ -26,7 +26,7 @@ async function load(params: Props["params"]) {
   if (!/^[a-z0-9-]{1,80}$/.test(municipio)) return null;
   const p = provinceBySlug(provincia);
   if (!p) return null;
-  const data = await provinceData(p.id).catch(() => null);
+  const data = await provinceData(p.id, 21600).catch(() => null);
   if (!data) return { p, ok: false as const };
   const muns = municipalitiesOf(data.stations);
   const mun = muns.find((m) => m.slug === municipio) ?? null;
@@ -58,17 +58,8 @@ export default async function Page({ params }: Props) {
   if (r.ok && !r.mun) notFound();
   const { p } = r;
   const slug = provinceSlug(p);
-  if (!r.ok || !r.mun || !r.ev) {
-    return (
-      <div className="screen with-nav">
-        <div className="stack-16 pad-x top seo">
-          <h1 className="h1 big">Cargadores en {r.ok && r.mun ? r.mun.name : p.name}</h1>
-          <p className="b15">Ahora mismo no podemos cargar los puntos de recarga. Vuelve a intentarlo en unos minutos.</p>
-        </div>
-        <BottomNav />
-      </div>
-    );
-  }
+  // Sin datos: se da error para que Next siga enseñando la última página buena en vez de guardar una vacía
+  if (!r.ok || !r.mun || !r.ev) throw new Error("Sin datos para la página del municipio");
   const { mun, muns, areas, ev } = r;
   const area = areas.get(mun.id)!;
   const sites = ev.sites;
